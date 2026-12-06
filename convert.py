@@ -20,6 +20,83 @@ from pathlib import Path
 from collections import defaultdict
 from urllib.parse import quote
 
+REPO_URL = 'https://github.com/marelucent/chatgpt-export-reader'
+
+
+def get_project_id(conv):
+    """Return the ChatGPT Project id ("g-p-...") a conversation belongs to, or None.
+
+    Chats inside a ChatGPT Project carry the Project's id in
+    conversation_template_id (sometimes gizmo_id too). Ordinary chats, and
+    chats with custom GPTs ("g-..." without the "p-"), don't.
+    Thanks to rschaer, whose fork (github.com/rschaer/chatgpt-export-reader)
+    worked out how exports record Projects.
+    """
+    for key in ('conversation_template_id', 'gizmo_id'):
+        value = conv.get(key)
+        if isinstance(value, str) and value.startswith('g-p-'):
+            return value
+    return None
+
+
+def load_project_names(folder):
+    """Read an optional project_names.json from folder: {"g-p-...": "Name", ...}.
+
+    ChatGPT exports don't include Project names, so this lets people add
+    their own. Anything missing or malformed is simply ignored.
+    """
+    path = Path(folder) / 'project_names.json'
+    if not path.exists():
+        return {}
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        print(f"Warning: couldn't read {path.name} ({e}); using numbered Project names")
+        return {}
+    if not isinstance(data, dict):
+        print(f"Warning: {path.name} should map Project ids to names; ignoring it")
+        return {}
+    return {str(k): str(v).strip() for k, v in data.items()
+            if isinstance(v, (str, int, float)) and str(v).strip()}
+
+
+def assign_project_names(conversations, names):
+    """Give every Project a display name: the person's own from
+    project_names.json, otherwise "Project N", numbered by when it began
+    (so the numbers stay the same from one run to the next)."""
+    first_seen = {}
+    for conv in conversations:
+        pid = get_project_id(conv)
+        if not pid:
+            continue
+        t = conv.get('create_time')
+        t = float(t) if isinstance(t, (int, float)) else float('inf')
+        first_seen[pid] = min(first_seen.get(pid, float('inf')), t)
+    ordered = sorted(first_seen, key=lambda pid: (first_seen[pid], pid))
+    return {pid: names.get(pid) or f'Project {n}' for n, pid in enumerate(ordered, 1)}
+
+
+def group_projects(conv_data):
+    """Group the index entries by Project, most recently active Project first."""
+    groups = defaultdict(list)
+    for c in conv_data:
+        if c.get('project_id'):
+            groups[c['project_id']].append(c)
+    projects = []
+    for pid, convs in groups.items():
+        convs = sorted(convs, key=lambda x: x['date'] or datetime.min, reverse=True)
+        dates = [c['date'] for c in convs if c['date']]
+        projects.append({
+            'id': pid,
+            'name': convs[0]['project_name'],
+            'conversations': convs,
+            'first': min(dates) if dates else None,
+            'last': max(dates) if dates else None,
+        })
+    projects.sort(key=lambda p: (p['last'] or datetime.min, p['id']), reverse=True)
+    return projects
+
 
 def sanitize_filename(title, max_length=50):
     """Create a safe filename from a conversation title."""
@@ -178,7 +255,7 @@ def build_message_thread(mapping):
     return messages
 
 
-def conversation_to_markdown(conv):
+def conversation_to_markdown(conv, project_name=None):
     """Convert a conversation to Markdown format."""
     title = conv.get('title', 'Untitled Conversation')
     create_time = timestamp_to_datetime(conv.get('create_time'))
@@ -188,6 +265,8 @@ def conversation_to_markdown(conv):
     lines.append(f"# {title}")
     lines.append("")
 
+    if project_name:
+        lines.append(f"**Project:** {project_name}")
     if create_time:
         lines.append(f"**Created:** {create_time.strftime('%Y-%m-%d %H:%M')}")
     if update_time:
@@ -259,8 +338,16 @@ def escape_js_string(s):
     return s.replace('\\', '\\\\').replace('"', '&quot;').replace('\n', ' ').replace('\r', '').replace('<', '&lt;').replace('>', '&gt;')
 
 
-def generate_html_index(conv_data, output_file):
-    """Generate the searchable HTML index."""
+def generate_html_index(conv_data, output_file, projects=None):
+    """Generate the searchable HTML index (by month, and by Project if any)."""
+    projects = projects or []
+    projects_stat = f" |\n        <strong>Projects:</strong> {len(projects)}" if projects else ''
+    view_tabs = '''    <div class="view-tabs">
+        <button class="view-tab active" data-view="by-month">By month</button>
+        <button class="view-tab" data-view="by-project">By Project</button>
+    </div>
+''' if projects else ''
+
     by_month = defaultdict(list)
     for c in conv_data:
         by_month[c['month']].append(c)
@@ -362,6 +449,52 @@ def generate_html_index(conv_data, output_file):
             font-style: italic;
             line-height: 1.4;
         }}
+        .made-with {{
+            font-size: 13px;
+            color: #888;
+            margin: -6px 0 16px;
+        }}
+        .made-with a {{ color: #10a37f; }}
+        .view-tabs {{
+            display: flex;
+            gap: 8px;
+            margin-bottom: 15px;
+        }}
+        .view-tab {{
+            padding: 8px 16px;
+            border: 2px solid #10a37f;
+            border-radius: 20px;
+            background: #fff;
+            color: #10a37f;
+            font-size: 15px;
+            cursor: pointer;
+        }}
+        .view-tab.active {{ background: #10a37f; color: #fff; }}
+        .project-tag {{
+            display: inline-block;
+            background: #e6f6f1;
+            color: #0d8a6a;
+            border-radius: 10px;
+            padding: 1px 8px;
+            font-size: 12px;
+            margin-left: 4px;
+        }}
+        .project-id {{
+            font-size: 12px;
+            font-weight: normal;
+            opacity: 0.8;
+            margin-left: 8px;
+        }}
+        .names-hint {{
+            font-size: 13px;
+            color: #666;
+            background: #fff;
+            padding: 12px 16px;
+            border-radius: 8px;
+            margin: 0 0 15px;
+            line-height: 1.5;
+        }}
+        .names-hint code {{ background: #f0f0f0; padding: 1px 4px; border-radius: 4px; }}
         .hidden {{ display: none; }}
         .no-results {{
             text-align: center;
@@ -375,15 +508,40 @@ def generate_html_index(conv_data, output_file):
 </head>
 <body>
     <h1>My ChatGPT Conversations</h1>
+    <div class="made-with">Made with <a href="{REPO_URL}">ChatGPT Export Reader</a>: free, open source, and everything stays on your own computer.</div>
     <div class="stats">
-        <strong>Total Conversations:</strong> {len(conv_data)} |
+        <strong>Total Conversations:</strong> {len(conv_data)}{projects_stat} |
         <strong>Showing:</strong> <span id="showing-count">{len(conv_data)}</span>
     </div>
 
-    <input type="text" class="search-box" id="search" placeholder="Search conversations by title or content...">
+{view_tabs}    <input type="text" class="search-box" id="search" placeholder="Search conversations by title, content or Project...">
 
     <div id="conversations-container">
+    <div id="by-month" class="view">
 '''
+
+    def render_conversation(c, show_project):
+        date_str = c['date'].strftime('%Y-%m-%d') if c['date'] else 'Unknown'
+        title_escaped = escape_html(c['title'])
+        preview_escaped = escape_html(c['preview'])
+        title_search = escape_js_string(c['title'].lower())
+        preview_search = escape_js_string(c['preview'].lower())
+        project_search = escape_js_string((c.get('project_name') or '').lower())
+        href = f"./{quote(c['filename'])}"
+        tag = ''
+        if show_project and c.get('project_name'):
+            tag = f' &bull; <span class="project-tag">{escape_html(c["project_name"])}</span>'
+
+        out = f'''                <div class="conversation" data-title="{title_search}" data-preview="{preview_search}" data-project="{project_search}">
+                <a href="{href}">{title_escaped}</a>
+                    <div class="meta">{date_str} &bull; {c['message_count']} messages{tag}</div>
+'''
+        if preview_escaped:
+            out += f'''                    <div class="preview">"{preview_escaped}..."</div>
+'''
+        out += '''                </div>
+'''
+        return out
 
     for month in sorted(by_month.keys(), reverse=True):
         convs = by_month[month]
@@ -395,7 +553,7 @@ def generate_html_index(conv_data, output_file):
         else:
             month_display = 'Unknown Date'
 
-        html_content += f'''        <div class="month-section" data-month="{month}">
+        html_content += f'''        <div class="month-section group-section" data-month="{month}">
             <div class="month-header" onclick="toggleMonth(this)">
                 <span>{month_display}</span>
                 <span><span class="count">{len(convs)} conversations</span> <span class="toggle">▼</span></span>
@@ -403,25 +561,42 @@ def generate_html_index(conv_data, output_file):
             <div class="month-content">
 '''
         for c in convs:
-            date_str = c['date'].strftime('%Y-%m-%d') if c['date'] else 'Unknown'
-            title_escaped = escape_html(c['title'])
-            preview_escaped = escape_html(c['preview'])
-            title_search = escape_js_string(c['title'].lower())
-            preview_search = escape_js_string(c['preview'].lower())
-            href = f"./{quote(c['filename'])}"
-
-            html_content += f'''                <div class="conversation" data-title="{title_search}" data-preview="{preview_search}">
-                <a href="{href}">{title_escaped}</a>
-                    <div class="meta">{date_str} &bull; {c['message_count']} messages</div>
-'''
-            if preview_escaped:
-                html_content += f'''                    <div class="preview">"{preview_escaped}..."</div>
-'''
-            html_content += '''                </div>
-'''
+            html_content += render_conversation(c, show_project=True)
 
         html_content += '''            </div>
         </div>
+'''
+
+    html_content += '''    </div>
+'''
+
+    if projects:
+        html_content += '''    <div id="by-project" class="view hidden">
+'''
+        if any(p['name'].startswith('Project ') and p['name'][8:].isdigit() for p in projects):
+            html_content += '''        <p class="names-hint">ChatGPT exports don't include Project names, so they're numbered here.
+        To name them, make a file called <code>project_names.json</code> beside <code>convert.py</code>,
+        like <code>{"g-p-...": "My Project"}</code>, using the id shown beside each Project, and run it again.</p>
+'''
+        for p in projects:
+            first = p['first'].strftime('%b %Y') if p['first'] else '?'
+            last = p['last'].strftime('%b %Y') if p['last'] else '?'
+            span = first if first == last else f'{first} – {last}'
+            count = len(p['conversations'])
+            noun = 'conversation' if count == 1 else 'conversations'
+            html_content += f'''        <div class="month-section group-section" data-project-id="{escape_html(p['id'])}">
+            <div class="month-header" onclick="toggleMonth(this)">
+                <span>{escape_html(p['name'])}<span class="project-id">{escape_html(p['id'])}</span></span>
+                <span><span class="count">{count} {noun} &bull; {span}</span> <span class="toggle">►</span></span>
+            </div>
+            <div class="month-content collapsed">
+'''
+            for c in p['conversations']:
+                html_content += render_conversation(c, show_project=False)
+            html_content += '''            </div>
+        </div>
+'''
+        html_content += '''    </div>
 '''
 
     html_content += '''    </div>
@@ -438,26 +613,29 @@ def generate_html_index(conv_data, output_file):
         const searchBox = document.getElementById('search');
         const noResults = document.getElementById('no-results');
         const showingCount = document.getElementById('showing-count');
+        let currentView = 'by-month';
 
-        searchBox.addEventListener('input', function() {
-            const query = this.value.toLowerCase().trim();
+        function applySearch() {
+            const query = searchBox.value.toLowerCase().trim();
             let visibleCount = 0;
 
-            document.querySelectorAll('.month-section').forEach(section => {
-                let monthVisible = false;
+            document.querySelectorAll('.group-section').forEach(section => {
+                const inView = section.closest('.view').id === currentView;
+                let sectionVisible = false;
                 section.querySelectorAll('.conversation').forEach(conv => {
                     const title = conv.dataset.title || '';
                     const preview = conv.dataset.preview || '';
-                    const matches = !query || title.includes(query) || preview.includes(query);
+                    const project = conv.dataset.project || '';
+                    const matches = !query || title.includes(query) || preview.includes(query) || project.includes(query);
                     conv.classList.toggle('hidden', !matches);
                     if (matches) {
-                        monthVisible = true;
-                        visibleCount++;
+                        sectionVisible = true;
+                        if (inView) visibleCount++;
                     }
                 });
-                section.classList.toggle('hidden', !monthVisible);
+                section.classList.toggle('hidden', !sectionVisible);
 
-                if (query && monthVisible) {
+                if (query && sectionVisible) {
                     section.querySelector('.month-content').classList.remove('collapsed');
                     section.querySelector('.toggle').textContent = '▼';
                 }
@@ -465,6 +643,17 @@ def generate_html_index(conv_data, output_file):
 
             showingCount.textContent = visibleCount;
             noResults.classList.toggle('hidden', visibleCount > 0);
+        }
+
+        searchBox.addEventListener('input', applySearch);
+
+        document.querySelectorAll('.view-tab').forEach(tab => {
+            tab.addEventListener('click', () => {
+                currentView = tab.dataset.view;
+                document.querySelectorAll('.view-tab').forEach(t => t.classList.toggle('active', t === tab));
+                document.querySelectorAll('.view').forEach(v => v.classList.toggle('hidden', v.id !== currentView));
+                applySearch();
+            });
         });
     </script>
 </body>
@@ -530,6 +719,8 @@ def main():
 
     print(f"Found {len(conversations)} conversations")
 
+    project_names = assign_project_names(conversations, load_project_names(script_dir))
+
     output_dir.mkdir(exist_ok=True)
 
     conv_data = []
@@ -553,8 +744,11 @@ def main():
 
         filepath = output_dir / filename
 
+        project_id = get_project_id(conv)
+        project_name = project_names.get(project_id)
+
         # Convert and save
-        markdown, rendered_count = conversation_to_markdown(conv)
+        markdown, rendered_count = conversation_to_markdown(conv, project_name)
         if rendered_count == 0 and conv.get('mapping'):
             empty_conversations += 1
         with open(filepath, 'w', encoding='utf-8') as f:
@@ -569,7 +763,9 @@ def main():
             'filename': filename,
             'preview': preview,
             'message_count': message_count,
-            'month': create_time.strftime('%Y-%m') if create_time else 'Unknown'
+            'month': create_time.strftime('%Y-%m') if create_time else 'Unknown',
+            'project_id': project_id,
+            'project_name': project_name,
         })
 
         if (i + 1) % 100 == 0:
@@ -577,7 +773,8 @@ def main():
 
     print()
     print("Creating searchable index...")
-    generate_html_index(conv_data, output_dir / 'INDEX.html')
+    projects = group_projects(conv_data)
+    generate_html_index(conv_data, output_dir / 'INDEX.html', projects)
 
     print()
     print("=" * 60)
@@ -592,6 +789,11 @@ def main():
         print("  and mention when you exported your data.")
         print()
     print(f"  Conversations exported: {len(conversations)}")
+    if projects:
+        in_projects = sum(len(p['conversations']) for p in projects)
+        print(f"  ChatGPT Projects found: {len(projects)} ({in_projects} conversations)")
+        print("  (See the 'By Project' tab. To give Projects their names,")
+        print("  add a project_names.json beside convert.py; the README explains how.)")
     print(f"  Output folder: {output_dir}")
     print()
     print("  To view your conversations:")

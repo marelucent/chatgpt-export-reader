@@ -9,3 +9,6 @@ __pycache__/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Your own Project names
+project_names.json
