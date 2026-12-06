@@ -93,6 +93,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert '<strong>Projects:</strong> 2' in index
     assert 'github.com/marelucent/chatgpt-export-reader' in index
     assert "don't include Project names" in index   # hint shows while any are unnamed
+    assert 'startRename(this)' in index and 'saveNames()' in index
+    assert 'const PROJECT_NAMES = {' in index and '"g-p-bbb": "Kitchen"' in index
 
     mds = {p.name: p.read_text(encoding='utf-8') for p in (tmp / 'conversations').glob('*.md')}
     assert '**Project:** Project 1' in next(t for n, t in mds.items() if 'Garden plan' in n)

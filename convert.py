@@ -495,6 +495,35 @@ def generate_html_index(conv_data, output_file, projects=None):
             line-height: 1.5;
         }}
         .names-hint code {{ background: #f0f0f0; padding: 1px 4px; border-radius: 4px; }}
+        .rename-btn {{
+            margin-left: 10px;
+            font-size: 12px;
+            padding: 2px 8px;
+            border: 1px solid rgba(255,255,255,0.7);
+            border-radius: 10px;
+            background: transparent;
+            color: #fff;
+            cursor: pointer;
+        }}
+        .rename-btn:hover {{ background: rgba(255,255,255,0.2); }}
+        .rename-input {{
+            font-size: 16px;
+            padding: 2px 6px;
+            border: none;
+            border-radius: 4px;
+            width: 260px;
+            max-width: 55vw;
+        }}
+        .save-names {{
+            font-size: 13px;
+            padding: 2px 10px;
+            border: 1px solid #10a37f;
+            border-radius: 10px;
+            background: #fff;
+            color: #10a37f;
+            cursor: pointer;
+        }}
+        .save-names:hover {{ background: #e6f6f1; }}
         .hidden {{ display: none; }}
         .no-results {{
             text-align: center;
@@ -530,9 +559,11 @@ def generate_html_index(conv_data, output_file, projects=None):
         href = f"./{quote(c['filename'])}"
         tag = ''
         if show_project and c.get('project_name'):
-            tag = f' &bull; <span class="project-tag">{escape_html(c["project_name"])}</span>'
+            tag = (f' &bull; <span class="project-tag" data-project-id="{escape_html(c["project_id"])}">'
+                   f'{escape_html(c["project_name"])}</span>')
 
-        out = f'''                <div class="conversation" data-title="{title_search}" data-preview="{preview_search}" data-project="{project_search}">
+        project_id_attr = escape_html(c.get('project_id') or '')
+        out = f'''                <div class="conversation" data-title="{title_search}" data-preview="{preview_search}" data-project="{project_search}" data-project-id="{project_id_attr}">
                 <a href="{href}">{title_escaped}</a>
                     <div class="meta">{date_str} &bull; {c['message_count']} messages{tag}</div>
 '''
@@ -573,10 +604,12 @@ def generate_html_index(conv_data, output_file, projects=None):
     if projects:
         html_content += '''    <div id="by-project" class="view hidden">
 '''
-        if any(p['name'].startswith('Project ') and p['name'][8:].isdigit() for p in projects):
-            html_content += '''        <p class="names-hint">ChatGPT exports don't include Project names, so they're numbered here.
-        To name them, make a file called <code>project_names.json</code> beside <code>convert.py</code>,
-        like <code>{"g-p-...": "My Project"}</code>, using the id shown beside each Project, and run it again.</p>
+        unnamed = any(p['name'].startswith('Project ') and p['name'][8:].isdigit() for p in projects)
+        lead = "ChatGPT exports don't include Project names, so they're numbered here. " if unnamed else ''
+        html_content += f'''        <div class="names-hint">{lead}Click <strong>Rename</strong> on any Project to give it a name; this browser will remember it.
+        To keep the names for good, in each conversation's file too, click
+        <button class="save-names" onclick="saveNames()">Save names</button>, put the
+        <code>project_names.json</code> it downloads beside <code>convert.py</code>, and run it again.</div>
 '''
         for p in projects:
             first = p['first'].strftime('%b %Y') if p['first'] else '?'
@@ -586,7 +619,7 @@ def generate_html_index(conv_data, output_file, projects=None):
             noun = 'conversation' if count == 1 else 'conversations'
             html_content += f'''        <div class="month-section group-section" data-project-id="{escape_html(p['id'])}">
             <div class="month-header" onclick="toggleMonth(this)">
-                <span>{escape_html(p['name'])}<span class="project-id">{escape_html(p['id'])}</span></span>
+                <span><span class="project-name" data-project-id="{escape_html(p['id'])}">{escape_html(p['name'])}</span><button class="rename-btn" data-project-id="{escape_html(p['id'])}" onclick="event.stopPropagation(); startRename(this)">Rename</button><span class="project-id">{escape_html(p['id'])}</span></span>
                 <span><span class="count">{count} {noun} &bull; {span}</span> <span class="toggle">►</span></span>
             </div>
             <div class="month-content collapsed">
@@ -597,6 +630,13 @@ def generate_html_index(conv_data, output_file, projects=None):
         </div>
 '''
         html_content += '''    </div>
+'''
+
+    # The names the page starts with, for the Rename and Save names buttons.
+    # (Escaping "</" stops a name like "</script>" from ending the script early.)
+    starting_names = json.dumps({p['id']: p['name'] for p in projects}, ensure_ascii=False)
+    starting_names = starting_names.replace('</', '<\\/')
+    html_content += f'''    <script>const PROJECT_NAMES = {starting_names};</script>
 '''
 
     html_content += '''    </div>
@@ -646,6 +686,91 @@ def generate_html_index(conv_data, output_file, projects=None):
         }
 
         searchBox.addEventListener('input', applySearch);
+
+        // Project names: renamed on the page, remembered in this browser,
+        // and saved as project_names.json when asked.
+        const NAMES_KEY = 'chatgpt-export-reader:project-names';
+        const baseNames = (typeof PROJECT_NAMES === 'object' && PROJECT_NAMES) || {};
+        let localNames = {};
+        try {
+            localNames = JSON.parse(localStorage.getItem(NAMES_KEY) || '{}') || {};
+        } catch (e) {
+            localNames = {};
+        }
+
+        function nameFor(id) {
+            return localNames[id] || baseNames[id] || '';
+        }
+
+        function applyNames() {
+            Object.keys(baseNames).forEach(id => {
+                const name = nameFor(id);
+                document.querySelectorAll('.project-name[data-project-id="' + id + '"], .project-tag[data-project-id="' + id + '"]')
+                    .forEach(el => { if (!el.querySelector('input')) el.textContent = name; });
+                document.querySelectorAll('.conversation[data-project-id="' + id + '"]')
+                    .forEach(el => { el.dataset.project = name.toLowerCase(); });
+            });
+        }
+
+        function storeNames() {
+            try {
+                localStorage.setItem(NAMES_KEY, JSON.stringify(localNames));
+            } catch (e) {
+                // Private windows can refuse; the names then last until the page is closed.
+            }
+        }
+
+        function startRename(button) {
+            const id = button.dataset.projectId;
+            const label = document.querySelector('.project-name[data-project-id="' + id + '"]');
+            if (!label || label.querySelector('input')) return;
+            const input = document.createElement('input');
+            input.className = 'rename-input';
+            input.value = nameFor(id);
+            label.textContent = '';
+            label.appendChild(input);
+            input.addEventListener('click', e => e.stopPropagation());
+            input.focus();
+            input.select();
+            let done = false;
+            function finish(save) {
+                if (done) return;
+                done = true;
+                const value = input.value.trim();
+                if (save) {
+                    if (value && value !== baseNames[id]) localNames[id] = value;
+                    else if (!value || value === baseNames[id]) delete localNames[id];
+                    storeNames();
+                }
+                label.textContent = nameFor(id);
+                applyNames();
+                applySearch();
+            }
+            input.addEventListener('keydown', e => {
+                if (e.key === 'Enter') finish(true);
+                if (e.key === 'Escape') finish(false);
+            });
+            input.addEventListener('blur', () => finish(true));
+        }
+
+        function saveNames() {
+            // Only real names: a plain "Project 3" stays numbered next time.
+            const names = {};
+            Object.keys(baseNames).forEach(id => {
+                const name = nameFor(id);
+                if (localNames[id] || !/^Project \\d+$/.test(name)) names[id] = name;
+            });
+            const blob = new Blob([JSON.stringify(names, null, 2) + '\\n'], {type: 'application/json'});
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = 'project_names.json';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        }
+
+        applyNames();
 
         document.querySelectorAll('.view-tab').forEach(tab => {
             tab.addEventListener('click', () => {

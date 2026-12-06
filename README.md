@@ -80,7 +80,18 @@ That's it. You can search by title or content, click any conversation to read th
 
 If you kept conversations in ChatGPT Projects, the page gains a **By Project** tab, with every Project, how many conversations it holds, and the dates it spans. Each conversation's markdown file also notes its Project.
 
-**Giving Projects their names.** ChatGPT's export records which Project each conversation belonged to, but not what you called it, so Projects start out as *Project 1*, *Project 2*, and so on, numbered by when each one began. Beside each one you'll see an id like `g-p-0a1b2c3d4e...`. To give them their real names, make a file called `project_names.json` in the same folder as `convert.py`:
+**Giving Projects their names.** ChatGPT's export records which Project each conversation belonged to, but not what you called it, so Projects start out as *Project 1*, *Project 2*, and so on, numbered by when each one began. To name them:
+
+1. Click **Rename** beside a Project, type its name, and press Enter. Your browser remembers it.
+2. When you're done, click **Save names**. Your browser downloads a small file called `project_names.json`.
+3. Put that file in the same folder as `convert.py` and run `python convert.py` again. Now the names are part of your archive for good, in each conversation's file too.
+
+You only need to name the ones you want to; the rest stay numbered.
+
+<details>
+<summary>Prefer to write the file yourself?</summary>
+
+It maps each Project's id (shown beside it on the page) to a name:
 
 ```json
 {
@@ -88,8 +99,7 @@ If you kept conversations in ChatGPT Projects, the page gains a **By Project** t
   "g-p-5f6a7b8c9d...": "Recipes"
 }
 ```
-
-Use the full ids from the page, then run `python convert.py` again. You only need to name the ones you want to; the rest stay numbered.
+</details>
 
 **Looking for the files from your Projects and Library?** Newer exports also contain the files you uploaded or ChatGPT made (documents, images, PDFs), stored under anonymous names. This tool doesn't restore those yet. [rschaer's extended version](https://github.com/rschaer/chatgpt-export-reader), which builds on this one, can, for exports that include `library_files.json`.
 
