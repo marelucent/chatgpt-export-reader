@@ -30,6 +30,7 @@ Turn your ChatGPT data export into something you can actually read and search:
 
 - **Individual markdown files** for each conversation (easy to read, archive, or back up)
 - **A searchable HTML page** to browse everything at a glance
+- **Your ChatGPT Projects, gathered back together.** If you used Projects, the page has a *By Project* tab, and each conversation's file says which Project it belonged to
 
 No installation required beyond Python. No accounts. No internet connection needed. Your data stays on your computer.
 
@@ -75,12 +76,34 @@ That's it. You can search by title or content, click any conversation to read th
 
 ---
 
+## Your ChatGPT Projects
+
+If you kept conversations in ChatGPT Projects, the page gains a **By Project** tab, with every Project, how many conversations it holds, and the dates it spans. Each conversation's markdown file also notes its Project.
+
+**Giving Projects their names.** ChatGPT's export records which Project each conversation belonged to, but not what you called it, so Projects start out as *Project 1*, *Project 2*, and so on, numbered by when each one began. Beside each one you'll see an id like `g-p-0a1b2c3d4e...`. To give them their real names, make a file called `project_names.json` in the same folder as `convert.py`:
+
+```json
+{
+  "g-p-0a1b2c3d4e...": "My Novel",
+  "g-p-5f6a7b8c9d...": "Recipes"
+}
+```
+
+Use the full ids from the page, then run `python convert.py` again. You only need to name the ones you want to; the rest stay numbered.
+
+**Looking for the files from your Projects and Library?** Newer exports also contain the files you uploaded or ChatGPT made (documents, images, PDFs), stored under anonymous names. This tool doesn't restore those yet. [rschaer's extended version](https://github.com/rschaer/chatgpt-export-reader), which builds on this one, can, for exports that include `library_files.json`.
+
+*Thanks to rschaer, whose work showed how the export records Projects.*
+
+---
+
 ## What You'll Get
 
 ```
 your-export-folder/
 ├── conversations.json      (your original export)
 ├── convert.py              (this script)
+├── project_names.json      (optional: names for your Projects)
 └── conversations/          (created by the script)
     ├── INDEX.html          (open this to browse!)
     ├── 20240101_My first chat.md
@@ -93,6 +116,7 @@ Each markdown file contains the full conversation with timestamps, formatted nic
 ```markdown
 # My Conversation Title
 
+**Project:** My Novel        (only if it was in a Project)
 **Created:** 2024-01-15 14:30
 **Last Updated:** 2024-01-15 15:45
 
